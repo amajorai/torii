@@ -240,9 +240,17 @@ VITE_POSTHOG_HOST           # optional
 
 Three places to update:
 
-1. `src-tauri/Cargo.toml` — `name` and `[lib] name`
-2. `src-tauri/tauri.conf.json` — `productName`, `identifier`, window `title`
+1. `src-tauri/Cargo.toml` — `name`, `[lib] name`, `description` (the product name), `authors` (the publisher) and `homepage`
+2. `src-tauri/tauri.conf.json` — `productName`, `identifier`, window `title`, and under `bundle`: `publisher`, `copyright` and `homepage`
 3. `package.json` — `name`
+
+Then give the Windows exe, setup exe and msi the app's own look, so they do not ship with Torii's:
+
+- **Icons:** `bunx tauri icon path/to/icon.png` rewrites `src-tauri/icons/`, including `icon.ico` for the exe, the setup exe and the uninstaller.
+- **Installer art** in `src-tauri/windows/`: `installer-sidebar.bmp` (164x314, 24-bit) with `-125`, `-150` and `-200` copies drawn at 205x392, 246x471 and 328x628 for scaled displays; `wix-banner.bmp` (493x58) and `wix-dialog.bmp` (493x312) for the msi.
+- **Setup exe Company:** the `CompanyName` line in `src-tauri/windows/installer-hooks.nsh`, equal to `bundle.publisher`.
+
+`bun run test` checks that the names, publisher, versions and image sizes agree.
 
 ## Auto-updater setup
 
