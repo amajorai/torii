@@ -58,5 +58,8 @@ jobs:
       - name: Type check
         run: bun run typecheck
 
+      - name: Unit tests
+        run: bun run test
+
       - name: Build Tauri app
         run: bunx tauri build --no-bundle

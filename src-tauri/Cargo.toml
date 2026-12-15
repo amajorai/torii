@@ -2,7 +2,8 @@
 name = "torii"
 version = "0.5.0"
 description = "Torii"
-authors = ["Jia Wei Ng"]
+authors = ["A Major Pte. Ltd."]
+homepage = "https://github.com/amajorai/torii"
 edition = "2021"
 
 [lib]
