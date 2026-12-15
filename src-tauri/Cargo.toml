@@ -1,6 +1,6 @@
 [package]
 name = "torii"
-version = "0.5.0"
+version = "0.5.1"
 description = "Torii"
 authors = ["A Major Pte. Ltd."]
 homepage = "https://github.com/amajorai/torii"
