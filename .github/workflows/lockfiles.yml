@@ -1,0 +1,132 @@
+name: Lockfiles
+
+# Rebuilds Cargo.lock and bun.lock on GitHub Actions for dependency bumps, so
+# nobody runs cargo on their own machine to update them. Started by hand with a
+# change that is not pushed yet (the Cargo.toml bumps and the code they need),
+# as a Git blob, so master never has a lock file that does not match:
+#   gh api repos/amajorai/torii/git/blobs -f encoding=utf-8 -F content=@deps.patch --jq .sha
+#   gh workflow run lockfiles.yml -R amajorai/torii -f patch=<blob> \
+#     -f exact="rustls@0.23.49" -f npm="@tauri-apps/api @tauri-apps/cli"
+# It uploads the files as the "lockfiles" artifact, to push with the change,
+# and builds and tests the result on Linux, macOS and Windows.
+on:
+  workflow_dispatch:
+    inputs:
+      patch:
+        description: The change, as a blob (empty for only the exact versions)
+        default: ""
+        type: string
+      exact:
+        description: Space-separated <crate>@<version> for crates that Cargo.toml does not list
+        default: ""
+        type: string
+      npm:
+        description: Space-separated npm packages to bring to their newest allowed version
+        default: ""
+        type: string
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  lock:
+    name: Lock files
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+      - name: Install Rust
+        run: rustup toolchain install stable --profile minimal && rustup default stable
+      - name: Apply the change
+        if: inputs.patch != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BLOB: ${{ inputs.patch }}
+        run: |
+          [[ "$BLOB" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::patch must be a blob"; exit 1; }
+          gh api -H "Accept: application/vnd.github.raw+json" "repos/$GITHUB_REPOSITORY/git/blobs/$BLOB" > "$RUNNER_TEMP/change.patch"
+          git apply --whitespace=nowarn "$RUNNER_TEMP/change.patch"
+      - name: Update Cargo.lock
+        working-directory: src-tauri
+        env:
+          EXACT: ${{ inputs.exact }}
+        run: |
+          cargo update --workspace
+          for crate in $EXACT; do
+            [[ "$crate" =~ ^[a-z0-9_-]+@[0-9][0-9.]*$ ]] || { echo "::error::Not <crate>@<version>: $crate"; exit 1; }
+            cargo update -p "${crate%@*}" --precise "${crate#*@}"
+          done
+          grep -A1 -E '^name = "(tauri|zip|rsa|rustls|quinn-proto|cookie|glib|sqlx|rusqlite)"$' Cargo.lock
+      - name: Update bun.lock
+        if: inputs.npm != ''
+        env:
+          NPM: ${{ inputs.npm }}
+        run: |
+          for name in $NPM; do
+            [[ "$name" =~ ^(@[a-z0-9-]+/)?[a-z0-9._-]+$ ]] || { echo "::error::Not a package name: $name"; exit 1; }
+          done
+          # shellcheck disable=SC2086
+          bun update --ignore-scripts $NPM
+      - run: git diff --stat
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: lockfiles
+          path: |
+            package.json
+            bun.lock
+            src-tauri/Cargo.toml
+            src-tauri/Cargo.lock
+          retention-days: 7
+
+  build:
+    name: ${{ matrix.os }}
+    needs: lock
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Install Linux system dependencies
+        if: matrix.os == 'ubuntu-latest'
+        run: |
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list \
+                     /etc/apt/sources.list.d/azure-cli.list
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+      - name: Install Rust
+        run: rustup toolchain install stable --profile minimal && rustup default stable
+      - name: Apply the change
+        if: inputs.patch != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BLOB: ${{ inputs.patch }}
+        run: |
+          gh api -H "Accept: application/vnd.github.raw+json" "repos/$GITHUB_REPOSITORY/git/blobs/$BLOB" > "$RUNNER_TEMP/change.patch"
+          git apply --whitespace=nowarn "$RUNNER_TEMP/change.patch"
+      - uses: actions/download-artifact@v4
+        with:
+          name: lockfiles
+      - run: bun install --frozen-lockfile
+      - run: bun run typecheck
+      - run: bun run test
+      - name: Build the app
+        run: bunx tauri build --no-bundle -- --locked
